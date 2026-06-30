@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motor 3D Avatar Inclusivo</title>
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #2b2b2b; }
+        #renderCanvas { width: 100%; height: 100%; touch-action: none; }
+        #uiContainer { position: absolute; top: 20px; left: 20px; z-index: 10; color: white; font-family: 'Segoe UI', sans-serif; }
+        button { padding: 10px 20px; font-size: 14px; background-color: #0078D4; border: none; color: white; cursor: pointer; border-radius: 4px; }
+        #transcript { margin-top: 15px; font-size: 18px; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 4px; display: none; }
+    </style>
+
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <script src="https://aka.ms/csspeech/jsbrowserpackageraw"></script>
+</head>
+<body>
+
+    <div id="uiContainer">
+        <button id="startBtn">1. Iniciar Escucha y Avatar</button>
+        <div id="transcript">Escuchando...</div>
+    </div>
+
+    <canvas id="renderCanvas"></canvas>
+
+    <script>
+        // --- CONFIGURACIÓN DE AZURE ---
+        const AZURE_KEY = "TU_CLAVE_DE_AZURE";
+        const AZURE_REGION = "eastus"; 
+
+        // --- CONFIGURACIÓN DEL MOTOR 3D ---
+        const canvas = document.getElementById("renderCanvas");
+        const engine = new BABYLON.Engine(canvas, true);
+        
+        let animationDictionary = {}; 
+        let currentAnimation = null;
+        let idleAnimation = null;
+
+        const createScene = async function () {
+            const scene = new BABYLON.Scene(engine);
+            scene.clearColor = new BABYLON.Color4(0.17, 0.17, 0.17, 1); // Fondo gris oscuro
+
+            // Iluminación y Cámara
+            const camera = new BABYLON.ArcRotateCamera("camera", Math.PI / 2, Math.PI / 2.5, 3, new BABYLON.Vector3(0, 1, 0), scene);
+            camera.attachControl(canvas, true);
+            const light = new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
+            light.intensity = 1.2;
+
+            // Cargar el Avatar GLB
+            // IMPORTANTE: Asegúrate de tener un archivo 'avatar.glb' en la misma ruta
+            const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./", "avatar.glb", scene);
+            const avatar = result.meshes[0];
+            
+            // Posicionar el avatar
+            avatar.position = new BABYLON.Vector3(0, 0, 0);
+
+            // Mapear las animaciones que vienen dentro del archivo GLB
+            const animationGroups = result.animationGroups;
+            animationGroups.forEach(anim => {
+                // Detenemos todas al inicio
+                anim.stop(); 
+                
+                // Mapeo lógico: Asumimos que el animador nombró las animaciones igual a las palabras
+                // Ejemplo: "idle", "hola", "proyecto"
+                const animName = anim.name.toLowerCase();
+                animationDictionary[animName] = anim;
+
+                if (animName === "idle" || animName === "reposo") {
+                    idleAnimation = anim;
+                }
+            });
+
+            // Iniciar animación de reposo por defecto
+            if (idleAnimation) {
+                idleAnimation.play(true); 
+                currentAnimation = idleAnimation;
+            }
+
+            return scene;
+        };
+
+        // --- LÓGICA DE TRANSICIONES SUAVES (CROSSFADING) ---
+        function playSign(word) {
+            const nextAnimation = animationDictionary[word];
+            
+            if (nextAnimation && nextAnimation !== currentAnimation) {
+                // Detener la animación actual suavemente y empezar la nueva
+                if (currentAnimation) currentAnimation.stop();
+                
+                nextAnimation.play(false); // Play una sola vez
+                currentAnimation = nextAnimation;
+
+                // Cuando termine la seña, volver a la posición de reposo
+                nextAnimation.onAnimationEndObservable.addOnce(() => {
+                    if (idleAnimation) {
+                        idleAnimation.play(true);
+                        currentAnimation = idleAnimation;
+                    }
+                });
+            }
+        }
+
+        // --- LÓGICA DE ESCUCHA (AZURE) ---
+        document.getElementById("startBtn").addEventListener("click", function() {
+            document.getElementById("transcript").style.display = "block";
+            this.disabled = true;
+            this.innerText = "Micrófono Activo";
+
+            const speechConfig = SpeechSDK.SpeechConfig.fromSubscription(AZURE_KEY, AZURE_REGION);
+            speechConfig.speechRecognitionLanguage = "es-CO"; 
+            const audioConfig = SpeechSDK.AudioConfig.fromDefaultMicrophoneInput();
+            const recognizer = new SpeechSDK.SpeechRecognizer(speechConfig, audioConfig);
+
+            recognizer.recognized = (s, e) => {
+                if (e.result.reason === SpeechSDK.ResultReason.RecognizedSpeech) {
+                    const text = e.result.text.toLowerCase().replace(/[.,!¡¿?]/g, '');
+                    document.getElementById("transcript").innerText = text;
+                    
+                    // Buscar palabras clave en la transcripción
+                    const words = text.split(" ");
+                    words.forEach(word => {
+                        // Si la palabra está en nuestro diccionario de animaciones, disparar la seña
+                        if (animationDictionary[word]) {
+                            playSign(word);
+                        }
+                    });
+                }
+            };
+
+            recognizer.startContinuousRecognitionAsync();
+        });
+
+        // --- INICIALIZAR EL MOTOR ---
+        createScene().then(scene => {
+            engine.runRenderLoop(() => {
+                scene.render();
+            });
+        });
+
+        window.addEventListener("resize", () => {
+            engine.resize();
+        });
+    </script>
+</body>
+</html>
